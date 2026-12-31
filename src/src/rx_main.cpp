@@ -203,6 +203,13 @@ int8_t debug4 = 0;
 static bool debugRcvrLinkstatsPending;
 static uint8_t debugRcvrLinkstatsFhssIdx;
 #endif
+#if defined(RCVR_LINKSTATS_EVERY_PACKET)
+// Set by ProcessRFPacket() for every valid packet while connected, consumed by
+// checkSendLinkStatsToFc(): one link-statistics frame per RF packet, so the FC
+// sees the RSSI of every packet (a spinning melty-brain robot reads its heading
+// from the once-per-revolution RSSI pattern of the receiver antenna).
+static volatile bool linkStatsPerPacketPending;
+#endif
 
 bool BindingModeRequest = false;
 
@@ -277,6 +284,31 @@ void ICACHE_RAM_ATTR getRFlinkInfo()
         // May be overwritten below if DEBUG_BF_LINK_STATS is set
         linkStats.uplink_RSSI_2 = -rssiDBM;
     }
+
+#if defined(RCVR_LINKSTATS_EVERY_PACKET)
+    // Report this packet's unfiltered RSSI instead of the low-pass value. The
+    // filters above still run (antenna diversity reads them); the ~32 packet
+    // smoothing would otherwise flatten the per-revolution RSSI swing.
+    {
+        int32_t raw = Radio.LastPacketRSSI;
+        if (raw > 0) raw = 0;
+        if (GPIO_PIN_NSS_2 != UNDEF_PIN)
+        {
+            int32_t raw2 = Radio.LastPacketRSSI2;
+            if (raw2 > 0) raw2 = 0;
+            linkStats.uplink_RSSI_1 = -raw;
+            linkStats.uplink_RSSI_2 = -raw2;
+        }
+        else if (antenna == 0)
+        {
+            linkStats.uplink_RSSI_1 = -raw;
+        }
+        else
+        {
+            linkStats.uplink_RSSI_2 = -raw;
+        }
+    }
+#endif
 
     SnrMean.add(Radio.LastPacketSNRRaw);
 
@@ -1158,6 +1190,12 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
     // Store the LQ/RSSI/Antenna
     Radio.GetLastPacketStats();
     getRFlinkInfo();
+#if defined(RCVR_LINKSTATS_EVERY_PACKET)
+    if (connectionState == connected)
+    {
+        linkStatsPerPacketPending = true;
+    }
+#endif
 
     // Adjusts FreqCorrection for RX freq offset
     if (Radio.FrequencyErrorAvailable())
@@ -1518,12 +1556,19 @@ static void setupConfigAndPocCheck()
     config.SetStorageProvider(&eeprom); // Pass pointer to the Config class for access to storage
     config.Load();
 
+#if !defined(RCVR_NO_POWER_CYCLE_BIND)
     // If bound, track number of plug/unplug cycles to go to binding mode in eeprom
     if (config.GetIsBound() && config.GetPowerOnCounter() < 3)
     {
         config.SetPowerOnCounter(config.GetPowerOnCounter() + 1);
         config.Commit();
     }
+#else
+    // Power cycles never count toward bind mode (a robot that browns out at
+    // spin-up would keep landing in it). EnterBindingModeSafely() still sets
+    // the counter to 3 on purpose, so the button, the CRSF "bd" command from
+    // the FC and the web UI /bind URL keep working.
+#endif
 
     // Set a deferred function to clear the power on counter if the RX has been running for more than 2s
     deferExecutionMillis(2000, []() {
@@ -1825,6 +1870,20 @@ void EnterBindingModeSafely()
 
 static void checkSendLinkStatsToFc(uint32_t now)
 {
+#if defined(RCVR_LINKSTATS_EVERY_PACKET)
+    // One link-statistics frame per received packet while connected. The
+    // SEND_LINK_STATS_TO_FC_INTERVAL path below still covers the disconnected
+    // state, so the FC keeps seeing link loss.
+    if (linkStatsPerPacketPending && connectionState == connected && connectionHasModelMatch && teamraceHasModelMatch)
+    {
+        linkStatsPerPacketPending = false;
+        CRSF_MK_FRAME_T(crsfLinkStatistics_t) linkStatisticsFrame;
+        crsfRouter.makeLinkStatisticsPacket(&linkStatisticsFrame.h);
+        crsfRouter.deliverMessage(&otaConnector, &linkStatisticsFrame.h);
+        SendLinkStatstoFCintervalLastSent = now;
+        return;
+    }
+#endif
     if (now - SendLinkStatstoFCintervalLastSent > SEND_LINK_STATS_TO_FC_INTERVAL)
     {
         if (connectionState == disconnected)

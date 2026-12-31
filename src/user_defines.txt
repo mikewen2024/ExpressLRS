@@ -97,3 +97,17 @@
 
 # Use an ELRS TX and RX as a transparent UART over the air
 #-DUSE_AIRPORT_AT_BAUD=9600
+
+### MELTY-BRAIN RSSI HEADING (Eyeliner fork, branch melty-rssi-linkstats) ###
+# One link-statistics frame to the FC per received RF packet, carrying that packet's
+# unfiltered RSSI (stock: every 100 ms, low-pass filtered). The robot reads its
+# heading from the once-per-revolution RSSI swing of the receiver antenna.
+-DRCVR_LINKSTATS_EVERY_PACKET
+# RC frame (26 B) + link stats (14 B) per packet is 400 kbit/s at F1000: needs 921600 baud
+# on both ends (the robot's RX_BAUD). Stored in the receiver's options; the web UI can
+# change it later without reflashing.
+-DRCVR_UART_BAUD=921600
+# Do not count power cycles toward bind mode (brownouts at spin-up kept triggering it).
+# Bind instead with the CRSF "bd" command from the robot (USB command "bind"), the web
+# UI URL http://10.0.0.1/bind, the receiver button, or a binding phrase in the web UI.
+-DRCVR_NO_POWER_CYCLE_BIND

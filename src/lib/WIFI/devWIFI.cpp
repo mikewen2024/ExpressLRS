@@ -209,6 +209,19 @@ static void HandleReboot(AsyncWebServerRequest *request)
   scheduleRebootTime(200);
 }
 
+#if defined(TARGET_RX)
+static void HandleBind(AsyncWebServerRequest *request)
+{
+  // Reboots into bind mode (EnterBindingModeSafely sets the power-on counter
+  // to 3 and restarts while WiFi is up). Deliberate alternative to the
+  // three-power-cycle trigger, which RCVR_NO_POWER_CYCLE_BIND turns off.
+  AsyncWebServerResponse *response = request->beginResponse(200, "application/json", "{\"status\": \"ok\", \"msg\": \"Rebooting into bind mode\"}");
+  response->addHeader("Connection", "close");
+  request->send(response);
+  deferExecutionMillis(200, EnterBindingModeSafely);
+}
+#endif
+
 static void HandleReset(AsyncWebServerRequest *request)
 {
   if (request->hasArg("hardware")) {
@@ -1215,6 +1228,9 @@ static void startServices()
   server.on("/options.json", HTTP_GET, getFile);
   server.on("/reboot", HandleReboot);
   server.on("/reset", HandleReset);
+  #if defined(TARGET_RX)
+    server.on("/bind", HandleBind);
+  #endif
   #if defined(TARGET_TX) && defined(PLATFORM_ESP32)
     server.on("/udpcontrol", HTTP_POST, WebUdpControl);
   #endif
