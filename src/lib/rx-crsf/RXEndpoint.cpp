@@ -7,8 +7,10 @@
 #include "freqTable.h"
 #include "rxtx_intf.h"
 #include "logging.h"
+#include "deferred.h"
 
 extern void reset_into_bootloader();
+extern void setWifiUpdateMode();
 
 RXEndpoint::RXEndpoint()
     : RxTxEndpoint(CRSF_ADDRESS_CRSF_RECEIVER)
@@ -34,6 +36,14 @@ bool RXEndpoint::handleRaw(const crsf_header_t *message)
         if (payload[0] == 'b' && payload[1] == 'd')
         {
             EnterBindingModeSafely();
+            return true;
+        }
+        // Non CRSF, dest=w src=f -> start the WiFi web UI (Eyeliner fork: the
+        // FC asks for it so the receiver can be reflashed without waiting for
+        // the auto-start, which never comes once it has connected this boot)
+        if (payload[0] == 'w' && payload[1] == 'f')
+        {
+            deferExecutionMillis(200, setWifiUpdateMode);
             return true;
         }
         if (payload[0] == 'm' && payload[1] == 'm')
